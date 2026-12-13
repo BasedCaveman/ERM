@@ -40,6 +40,8 @@ import { getRuralPhaseSupport, ruralChapters } from '../lib/rural-pilot';
 import { getInterestDrivenMission } from '../lib/rural-interest-paths';
 import { avatarColors, avatarIconIds, type AvatarIconId, type ChildProfile } from '../lib/child-profiles';
 import { clearLocalWorkspace, readLocalWorkspace, writeLocalWorkspace } from '../lib/local-vault';
+import World from '../components/World';
+import type { Adventure } from '../lib/adventure';
 
 type ViewId = 'gateway' | 'map' | 'mission' | 'fieldbook' | 'mural';
 
@@ -64,6 +66,7 @@ type FieldEntry = FieldDraft & {
 };
 
 type SavedWorkspace = {
+  adventures?: Record<string, Adventure>;
   activePhase?: number;
   done?: Record<string, boolean>;
   fieldEntries?: FieldEntry[];
@@ -383,6 +386,9 @@ function buildNarrative(trackId: TrackId, interests: string[], mission: { phase:
 }
 
 export default function Home() {
+  const [playing, setPlaying] = useState(true);
+  const [adventures, setAdventures] = useState<Record<string, Adventure>>({});
+  const [memoryOnly, setMemoryOnly] = useState(false);
   const [trackId, setTrackId] = useState<TrackId>('rural-kids');
   const [view, setView] = useState<ViewId>('gateway');
   const [activePhase, setActivePhase] = useState(1);
@@ -410,7 +416,7 @@ export default function Home() {
   const track = useMemo(() => content.tracks.find((item) => item.id === trackId)!, [trackId]);
   const trackProfile = journeyProfiles[trackId];
   const mission = track.missions.find((item) => item.phase === activePhase) ?? track.missions[0];
-  const activeChild = childProfiles.find((profile) => profile.id === activeChildId) ?? childProfiles[0];
+  const activeChild = childProfiles.find((profile) => profile.id === activeChildId);
   const ActiveAvatarIcon = activeChild ? avatarIcons[activeChild.avatarIcon] : Sprout;
   const missionKey = activeChild ? `${activeChild.id}:${mission.id}` : `sem-perfil:${mission.id}`;
   const interests = activeChild ? interestsByChild[activeChild.id] ?? [] : [];
@@ -498,6 +504,11 @@ export default function Home() {
   ].join('\n');
 
   useEffect(() => {
+    if (process.env.NODE_ENV === 'production' && 'serviceWorker' in navigator) {
+      void navigator.serviceWorker.register('/sw.js').catch(() => {
+        console.warn('Brota: a instalação offline não foi concluída.');
+      });
+    }
     let cancelled = false;
 
     async function hydrateWorkspace() {
@@ -507,7 +518,7 @@ export default function Home() {
         const saved = stored ?? (legacyRaw ? (JSON.parse(legacyRaw) as SavedWorkspace) : null);
 
         if (saved && !cancelled) {
-
+        setAdventures(saved.adventures ?? {});
         setTrackId('rural-kids');
 
         if (typeof saved.activePhase === 'number' && saved.activePhase >= 1 && saved.activePhase <= 14) {
@@ -528,7 +539,7 @@ export default function Home() {
 
         if (Array.isArray(saved.childProfiles)) {
           setChildProfiles(saved.childProfiles);
-          setActiveChildId(saved.activeChildId || saved.childProfiles[0]?.id || '');
+          setActiveChildId(saved.activeChildId ?? saved.childProfiles[0]?.id ?? '');
         }
 
         if (saved.pilotProfile && typeof saved.pilotProfile === 'object') {
@@ -540,11 +551,12 @@ export default function Home() {
         }
         }
 
-        if (legacyRaw && !stored) {
+        if (legacyRaw && !stored && !cancelled) {
+          await writeLocalWorkspace(saved);
           window.localStorage.removeItem(STORAGE_KEY);
         }
       } catch {
-        window.localStorage.removeItem(STORAGE_KEY);
+        if (!cancelled) setMemoryOnly(true);
       } finally {
         if (!cancelled) setHasHydrated(true);
       }
@@ -557,7 +569,12 @@ export default function Home() {
   useEffect(() => {
     const navigatorWithStandalone = window.navigator as Navigator & { standalone?: boolean };
     const installed = window.matchMedia('(display-mode: standalone)').matches || navigatorWithStandalone.standalone;
-    const dismissed = window.localStorage.getItem(INSTALL_BANNER_DISMISSED_KEY) === 'true';
+    let dismissed = false;
+    try {
+      dismissed = window.localStorage.getItem(INSTALL_BANNER_DISMISSED_KEY) === 'true';
+    } catch {
+      return;
+    }
 
     if (installed || dismissed) {
       return;
@@ -588,12 +605,13 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    if (!hasHydrated) {
+    if (!hasHydrated || memoryOnly) {
       return;
     }
 
     void writeLocalWorkspace(
       {
+        adventures,
         activePhase,
         activeChildId,
         childProfiles,
@@ -604,8 +622,8 @@ export default function Home() {
         roadblocks,
         trackId,
       } satisfies SavedWorkspace,
-    );
-  }, [activeChildId, activePhase, childProfiles, done, fieldEntries, hasHydrated, interestsByChild, pilotProfile, roadblocks, trackId]);
+    ).catch(() => setMemoryOnly(true));
+  }, [activeChildId, activePhase, adventures, childProfiles, done, fieldEntries, hasHydrated, interestsByChild, memoryOnly, pilotProfile, roadblocks, trackId]);
 
   useEffect(() => {
     if (!hasHydrated || prefersReducedMotion()) {
@@ -702,6 +720,7 @@ export default function Home() {
       createdAt: new Date().toISOString(),
     };
     setChildProfiles((profiles) => [...profiles, profile]);
+    setFieldDraft(emptyDraft);
     setActiveChildId(profile.id);
     setProfileName('');
     setShowProfileCreator(false);
@@ -729,6 +748,7 @@ export default function Home() {
 
   function addFieldEntry(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!activeChild) return;
 
     if (!fieldDraft.observation.trim() && !fieldDraft.evidence.trim()) {
       return;
@@ -762,6 +782,14 @@ export default function Home() {
 
   function toggleInterest(interest: string) {
     if (!activeChild) return;
+    const currentGame=adventures[activeChild.id];
+    if(currentGame&&!currentGame.turn&&!currentGame.book.length){
+      setAdventures(previous=>{
+        const next={...previous};
+        delete next[activeChild.id];
+        return next;
+      });
+    }
     setInterestsByChild((byChild) => {
       const current = byChild[activeChild.id] ?? [];
       if (current.includes(interest)) {
@@ -778,8 +806,7 @@ export default function Home() {
 
   function enterTrack(id: TrackId) {
     setTrackId(id);
-    setActivePhase(1);
-    setView('mission');
+    setPlaying(true);
   }
 
   function addRoadblock(event: React.FormEvent<HTMLFormElement>) {
@@ -815,6 +842,8 @@ export default function Home() {
   }
 
   async function resetWorkspace() {
+    if (!window.confirm('Apagar todos os perfis, aventuras e cadernos deste aparelho?')) return;
+    setAdventures({});
     window.localStorage.removeItem(STORAGE_KEY);
     await clearLocalWorkspace();
     setDone({});
@@ -859,8 +888,32 @@ export default function Home() {
     setShowIosInstall(false);
   }
 
+  const player = activeChild?.id ?? 'guest';
+  if (playing) return (
+    <World key={player} profile={activeChild} ready={hasHydrated} memoryOnly={memoryOnly}
+      visit={() => { setFieldDraft(emptyDraft); setActiveChildId(''); }}
+      theme={activeVariant.id} interests={interests} saved={adventures[player]}
+      onSave={(game, note) => {
+        setAdventures(previous => ({ ...previous, [player]: game }));
+        if (note && activeChild) {
+          const phase = game.book.length;
+          const id = track.missions[phase - 1].id;
+          setDone(previous => ({ ...previous, [player + ':' + id]: true }));
+          setFieldEntries(previous => [{
+            ...emptyDraft, ...note, shared:false, kind:'teste', phase, missionId:id, trackId,
+            id: window.crypto.randomUUID(), childProfileId:player, createdAt:new Date().toLocaleDateString('pt-BR'),
+          }, ...previous]);
+        }
+      }}
+      openNotebook={(destination) => {
+        setView(destination);
+        setActivePhase(Math.min(14, (adventures[player]?.book.length ?? 0) + 1));
+        setPlaying(false);
+      }} />
+  );
   return (
     <main className="shell">
+      <button className="primary-action" style={{marginBottom:12}} onClick={() => setPlaying(true)}>Voltar ao mundo</button>
       {(installPrompt || showIosInstall) && (
         <aside className="install-banner" aria-label="Instalar o aplicativo">
           <div className="install-mark" aria-hidden="true">
@@ -912,7 +965,7 @@ export default function Home() {
             <div className="storage-panel">
               <span>
                 <Save size={15} />
-                {hasHydrated ? 'Salvo neste navegador' : 'Preparando memória local'}
+                {memoryOnly ? 'Só nesta sessão' : hasHydrated ? 'Salvo neste navegador' : 'Preparando memória local'}
               </span>
               <button className="text-action" type="button" onClick={resetWorkspace}>
                 <RotateCcw size={15} />
@@ -930,6 +983,7 @@ export default function Home() {
                 <button
                   className={view === item.id ? 'active' : ''}
                   key={item.id}
+                  disabled={!activeChild && item.id !== 'gateway'}
                   onClick={() => setView(item.id)}
                   title={item.label}
                   aria-label={item.label}
@@ -1190,7 +1244,7 @@ export default function Home() {
                           className={profile.id === activeChild?.id ? 'selected' : ''}
                           key={profile.id}
                           type="button"
-                          onClick={() => setActiveChildId(profile.id)}
+                          onClick={() => { setFieldDraft(emptyDraft); setActiveChildId(profile.id); }}
                         >
                           <span style={{ backgroundColor: profile.avatarColor }}><AvatarIcon size={20} /></span>
                           {profile.displayName}
@@ -1275,13 +1329,14 @@ export default function Home() {
                 <div>
                   <p className="eyebrow">Passo 1 de 3</p>
                   <h3>O que chama sua atenção por aí?</h3>
-                  <p>Escolha até duas opções. Se ainda não souber, pode começar mesmo assim.</p>
+                  <p>{adventures[player]?.turn || adventures[player]?.book.length ? 'Seu mistério já começou. Estas escolhas mudam as atividades do caderno. Para trocar de mistério, recomece pela mochila.' : 'Escolha até duas opções. Se ainda não souber, pode começar mesmo assim.'}</p>
                 </div>
                 <div className="interest-grid">
                   {interestOptions.map((interest) => (
                     <button
                       className={`interest-chip ${interests.includes(interest) ? 'selected' : ''}`}
                       key={interest}
+                      disabled={!activeChild}
                       type="button"
                       onClick={() => toggleInterest(interest)}
                     >
@@ -1303,12 +1358,12 @@ export default function Home() {
                 </div>
                 <div className="onboarding-cta">
                   <div>
-                    <small>Seu primeiro destino</small>
-                    <strong>Missão 01 · Mapa de pistas</strong>
+                    <small>Trilha Nossa Terra</small>
+                    <strong>{activeVariant.title}</strong>
                   </div>
                   <div className="onboarding-actions">
                     <button className="primary-action" disabled={!activeChild} type="button" onClick={() => enterTrack('rural-kids')}>
-                      {activeChild ? 'Começar minha primeira missão' : 'Crie um perfil para começar'}
+                      {activeChild ? 'Entrar no mundo' : 'Crie um perfil para começar'}
                       <Route size={18} />
                     </button>
                     <a className="workbook-download" href="/materials/trilha-nossa-terra-caderno-da-crianca.pdf" download>
@@ -1728,8 +1783,8 @@ export default function Home() {
           {view === 'mural' && (
             <section className="mural-view" data-motion-surface>
               <div className="section-head">
-                <p className="eyebrow">Mural coletivo</p>
-                <h2>Descobertas viram inteligencia da turma</h2>
+                <p className="eyebrow">Mural local</p>
+                <h2>Pistas deste perfil</h2>
               </div>
               <div className="mural-grid">
                 {sharedEntries.length === 0

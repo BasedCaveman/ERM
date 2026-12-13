@@ -12,10 +12,11 @@ Este pacote implementa uma experiência autoral de aprendizagem empreendedora pa
 - Atividades dentro e fora da tela.
 - Base para uma IA facilitadora autoral, que organiza evidências sem decidir pela criança ou pelo grupo.
 - Acervo histórico de referência em `content/manuals`, separado do conteúdo autoral entregue pelo produto.
-- Onboarding infantil em três passos, com uma única próxima ação visível.
+- A entrada abre a [aventura Nossa Terra](docs/AVENTURA_NOSSA_TERRA.md), em português. Toque no chão, use as setas ou abra o mapa. Em “Minha mochila” ficam o perfil opcional, as descobertas e o caderno.
+- Seis mistérios iniciais e 14 missões conectadas. O modo em dupla alterna a vez no mesmo aparelho. Os palpites são comparados antes de dar nome ao conceito.
 - Área adulta independente em `/facilitador`, pronta para um subdomínio próprio.
 - Caderno offline da criança em `public/materials/trilha-nossa-terra-caderno-da-crianca.pdf`.
-- Interesses alteram pergunta, atividade, evidência e próximo teste nas 14 missões; a auditoria mobile está em `docs/AUDITORIA_UX_MOBILE_TRILHA_NOSSA_TERRA.md`.
+- Interesses sugerem o mistério inicial e adaptam as propostas do caderno. Depois do primeiro palpite, o mistério fica fixo até recomeçar. As decisões mudam encontros, objetos, falas e o desfecho.
 - Perfis infantis pseudônimos, com nome escolhido e avatar, ficam somente no aparelho e mantêm interesses e progresso separados.
 - Câmera e microfone não são abertos na área infantil. A captura individual ou em massa acontece na área adulta e os arquivos são descartados após a confirmação.
 

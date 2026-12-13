@@ -6,6 +6,7 @@ export const metadata: Metadata = {
   description:
     'Uma plataforma de aprendizagem para observar o lugar onde a gente vive, guardar pistas, criar e melhorar ideias.',
   manifest: '/manifest.json',
+  icons: { icon: '/icon.svg' },
 };
 
 export const viewport: Viewport = {
